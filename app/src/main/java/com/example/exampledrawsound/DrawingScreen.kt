@@ -2,22 +2,21 @@ package com.example.exampledrawsound
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,15 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.BorderColor
-import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,12 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,8 +67,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import java.util.UUID
-import kotlin.math.max
-import kotlin.math.min
 
 
 data class DrawPoint(val offset: Offset, val pressure: Float)
@@ -92,8 +81,7 @@ data class DrawPath(
 )
 
 enum class GameMode {
-    FREE_DRAW,
-    TEMPLATE_DRAWING
+    FREE_DRAW
 }
 
 data class Particle(
@@ -111,33 +99,6 @@ data class Particle(
 fun DrawingScreen() {
     val particles = remember { mutableStateListOf<Particle>() }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            awaitFrame()
-            // Dùng iterator để có thể xóa phần tử một cách an toàn trong khi lặp
-            val iterator = particles.iterator()
-            while (iterator.hasNext()) {
-                val particle = iterator.next()
-
-                // Cập nhật vòng đời
-                particle.life -= 0.016f // Giảm life theo thời gian
-
-                // Nếu hạt đã hết vòng đời, xóa nó khỏi danh sách và tiếp tục
-                if (particle.life <= 0f) {
-                    iterator.remove()
-                    continue // Bỏ qua việc cập nhật vị trí cho hạt này
-                }
-
-                // Cập nhật vị trí dựa trên vận tốc
-                particle.x += particle.vx
-                particle.y += particle.vy
-
-                // Thêm hiệu ứng trọng lực (tùy chọn)
-                particle.vy += 0.1f
-            }
-        }
-    }
-
     var hideViewConfig by remember { mutableStateOf(false) }
     val listColor = remember {
         listOf(
@@ -148,12 +109,9 @@ fun DrawingScreen() {
     }
     var indexColorSelect by remember { mutableIntStateOf(0) }
     val listColorSelect by remember(indexColorSelect) { mutableStateOf(listColor[indexColorSelect]) }
-
     val paths = remember { mutableStateListOf<DrawPath>() }
     val currentPoints = remember { mutableStateListOf<DrawPoint>() }
-
     val baseStrokeWidth by remember { mutableFloatStateOf(30.dp.value) }
-
     val currentDrawingPath by remember(currentPoints.size, listColorSelect) {
         derivedStateOf {
             if (currentPoints.isNotEmpty()) {
@@ -163,15 +121,12 @@ fun DrawingScreen() {
             }
         }
     }
-
     val shakeAmount = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var replayingPathIndex by remember { mutableStateOf<Int?>(null) }
     var undoingPath by remember { mutableStateOf<DrawPath?>(null) }
     val undoProgress = remember { Animatable(0f) }
-
     val pathClickTolerance = 40f
-
     val context = LocalContext.current
     val soundResources1 = remember {
 
@@ -185,7 +140,6 @@ fun DrawingScreen() {
             R.raw.sound_do,
         )
     }
-
     val soundResources2 = remember {
                 listOf(
             R.raw.do_c,
@@ -197,86 +151,52 @@ fun DrawingScreen() {
             R.raw.si_c
         )
     }
-
     val mediaPlayerPool = remember { MediaPlayerPool(context , soundResources = soundResources1 + soundResources2) }
-    var templatePath by remember { mutableStateOf<List<DrawPoint>?>(null) }
-    var hasWon by remember { mutableStateOf(false) }
     var gameMode by remember { mutableStateOf(GameMode.FREE_DRAW) }
-    val timeGame = 60
-    var timeLeft by remember { mutableIntStateOf(timeGame) }
-    var score by remember { mutableIntStateOf(0) }
-    var isGameActive by remember { mutableStateOf(false) }
-    var isGameOver by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    LaunchedEffect(isGameActive, gameMode) {
-        if (isGameActive && gameMode == GameMode.TEMPLATE_DRAWING) {
-            // Reset lại trạng thái khi game bắt đầu
-            timeLeft = timeGame
-            score = 0
-            isGameOver = false
-            paths.clear()
-            currentPoints.clear()
-            hasWon = false
-            templatePath = createRandomTemplate(500f, 500f)
-            // Bắt đầu đếm ngược
-            scope.launch {
-                // Thêm điều kiện kiểm tra gameMode trong vòng lặp
-                while (timeLeft > 0 && isGameActive && gameMode == GameMode.TEMPLATE_DRAWING) {
-                    delay(1000)
-                    timeLeft--
-                }
+    var isSequencerPlaying by remember { mutableStateOf(false) }
+    val tempoBPM by remember { mutableIntStateOf(120) }
+    val playHeadPositionX = remember { Animatable(0f) }
+    val playingPaths = remember { mutableStateListOf<DrawPath>() }
+    var canvasWidth by remember { mutableFloatStateOf(0f) }
+    var canvasHeight by remember { mutableFloatStateOf(0f) }
 
-                // Hết giờ hoặc chuyển mode
-                if (isGameActive && gameMode == GameMode.TEMPLATE_DRAWING) {
-                    isGameActive = false
-                    isGameOver = true
-                }
-            }
-        } else {
-            isGameActive = false
-        }
-    }
-
-
-    DisposableEffect(Unit) {
-        onDispose {
-            mediaPlayerPool.release()
-        }
-    }
-    // hide navigation & screen orientation landscape
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        DisposableEffect(Unit) {
-            val activity = view.context as Activity
-            val window = activity.window
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            val insetsController = WindowCompat.getInsetsController(window, view)
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
-            insetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            onDispose {
-
-            }
-        }
-    }
 
     LaunchedEffect(Unit) {
+        // 1. Preload âm thanh (chạy một lần)
         SoundFxController.preload(
             context, listOf(
                 R.raw.select_item,
             )
         )
+
+        // 2. Khởi chạy vòng lặp vô tận để cập nhật animation cho các hạt (particle)
+        launch {
+            while (true) {
+                awaitFrame() // Chờ đến frame tiếp theo để cập nhật UI
+                val iterator = particles.iterator()
+                while (iterator.hasNext()) {
+                    val particle = iterator.next()
+
+                    // Cập nhật vòng đời
+                    particle.life -= 0.016f // Giảm life theo thời gian (giả định 60fps)
+
+                    // Nếu hạt đã hết vòng đời, xóa nó khỏi danh sách và tiếp tục
+                    if (particle.life <= 0f) {
+                        iterator.remove()
+                        continue
+                    }
+
+                    // Cập nhật vị trí dựa trên vận tốc
+                    particle.x += particle.vx
+                    particle.y += particle.vy
+
+                    // Thêm hiệu ứng trọng lực (tùy chọn)
+                    particle.vy += 0.1f
+                }
+            }
+        }
     }
-
-    var isSequencerPlaying by remember { mutableStateOf(false) }
-    val tempoBPM by remember { mutableIntStateOf(120) }
-
-    val playHeadPositionX = remember { Animatable(0f) }
-
-    val playingPaths = remember { mutableStateListOf<DrawPath>() }
-
-    var canvasWidth by remember { mutableFloatStateOf(0f) }
-
 
     LaunchedEffect(isSequencerPlaying, tempoBPM, canvasWidth, paths.size) {
         if (isSequencerPlaying && canvasWidth > 0f) {
@@ -352,273 +272,163 @@ fun DrawingScreen() {
         }
     }
 
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        DisposableEffect(Unit) {
+            val activity = view.context as Activity
+            val window = activity.window
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            onDispose {
+
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            mediaPlayerPool.release()
+        }
+    }
+
+
+     fun handlePathClick(clickedPathIndex: Int) {
+        val pathToPlay = paths[clickedPathIndex]
+        pathToPlay.soundResId?.let { soundId ->
+            mediaPlayerPool.playSound(soundId)
+        }
+        scope.launch {
+            replayingPathIndex = clickedPathIndex
+            shakeAmount.snapTo(10f)
+            shakeAmount.animateTo(0f, animationSpec = tween(500))
+            // Sau khi animation kết thúc, reset lại index
+            if (replayingPathIndex == clickedPathIndex) {
+                replayingPathIndex = null
+            }
+        }
+    }
+
+     fun handleDrawingEnd() {
+        if (currentPoints.size <= 5) {
+            return // Bỏ qua nếu nét vẽ quá ngắn
+        }
+        if (gameMode == GameMode.FREE_DRAW) {
+            val primaryColor = listColorSelect[0]
+            val secondaryColor = listColorSelect[1]
+
+            val detectedShape = detectShape(
+                DrawPath(currentPoints.toList(), primaryColor, baseStrokeWidth)
+            )
+
+            val centerX = currentPoints.map { it.offset.x }.average().toFloat()
+            val centerY = currentPoints.map { it.offset.y }.average().toFloat()
+
+
+            val soundIndex = ((centerY / canvasHeight) * soundResources1.size).toInt()
+                .coerceIn(0, soundResources1.size - 1)
+            val assignedSound = if (detectedShape in listOf(DetectedShape.CIRCLE, DetectedShape.SQUARE)) {
+                soundResources2[soundIndex]
+            } else {
+                soundResources1[soundIndex]
+            }
+
+            // Tạo hạt hiệu ứng
+            repeat(30) {
+                val angle = Math.random() * 2 * Math.PI
+                val speed = (Math.random() * 8 + 2).toFloat()
+                particles.add(Particle(
+                    x = centerX,
+                    y = centerY,
+                    vx = kotlin.math.cos(angle).toFloat() * speed,
+                    vy = kotlin.math.sin(angle).toFloat() * speed,
+                    color = listOf(primaryColor, secondaryColor, Color.Yellow).random(),
+                    size = (Math.random() * 8 + 5).toFloat(),
+                    life = 1f
+                ))
+            }
+
+            val shapeColor = when (detectedShape) {
+                DetectedShape.SQUARE, DetectedShape.CIRCLE -> secondaryColor
+                else -> primaryColor
+            }
+            val newPath = DrawPath(
+                currentPoints.toList(),
+                shapeColor,
+                baseStrokeWidth,
+                detectedShape,
+                soundResId = assignedSound
+            )
+
+            mediaPlayerPool.playSound(assignedSound)
+            paths.add(newPath)
+
+            // Kích hoạt hiệu ứng sau khi thêm path
+            scope.launch {
+                val newPathIndex = paths.lastIndex
+                replayingPathIndex = newPathIndex
+                shakeAmount.snapTo(10f)
+                shakeAmount.animateTo(0f, animationSpec = tween(500))
+                if (replayingPathIndex == newPathIndex) {
+                    replayingPathIndex = null
+                }
+            }
+        }
+        // TODO: Xử lý các gameMode khác nếu có
+    }
+
+
     Box{
-
         Box(modifier = Modifier.fillMaxSize()) {
-
+            // UI CANVAS DRAW
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.White)
                     .clipToBounds()
-                    .pointerInput(listColorSelect) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                // 1. Chờ sự kiện nhấn xuống (press)
-                                val down = awaitPointerEvent()
-                                val downPosition = down.changes.first().position
-
-                                var pathClicked =
-                                    false // Biến cờ để kiểm tra có nhấn trúng nét vẽ
-                                var clickedPathIndex = -1
-
-                                // --- LOGIC MỚI: KIỂM TRA NHẤN TRÚNG NÉT VẼ CÓ SẴN ---
-                                // Lặp ngược để ưu tiên nét vẽ ở trên cùng
-                                for (i in paths.indices.reversed()) {
-                                    val path = paths[i]
-                                    // Kiểm tra xem có điểm nào trên nét vẽ đủ gần vị trí nhấn
-                                    val isCloseEnough = path.points.any { point ->
+                    .pointerInput(listColorSelect, gameMode) {
+                        detectTapGestures(
+                            onTap = { downPosition ->
+                                // --- LOGIC 1: XỬ LÝ KHI NGƯỜI DÙNG TAP VÀO MỘT ĐƯỜNG CÓ SẴN ---
+                                val clickedPathIndex = paths.indexOfLast { path ->
+                                    path.points.any { point ->
                                         point.offset.distanceTo(downPosition) < pathClickTolerance
                                     }
-
-                                    if (isCloseEnough) {
-                                        pathClicked = true
-                                        clickedPathIndex = i
-                                        // Hủy các sự kiện con trỏ
-                                        down.changes.forEach { it.consume() }
-                                        break
-                                    }
                                 }
 
-                                if (pathClicked) {
-                                    // 1. Lấy ra nét vẽ đã được nhấn
-                                    val pathToPlay = paths[clickedPathIndex]
-
-                                    // 2. Kiểm tra xem nó có âm thanh được gán không
-                                    pathToPlay.soundResId?.let { soundId ->
-                                        mediaPlayerPool.playSound(soundId)
-                                    }
-                                    scope.launch {
-                                        replayingPathIndex = clickedPathIndex
-                                        shakeAmount.snapTo(10f)
-                                        shakeAmount.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = tween(durationMillis = 500)
-                                        )
-                                        // Xóa trạng thái hiệu ứng
-                                        if (replayingPathIndex == clickedPathIndex) {
-                                            replayingPathIndex = null
-                                        }
-                                    }
-                                    var up =
-                                        awaitPointerEvent(PointerEventPass.Main)
-                                    while (up.changes.any { it.pressed }) {
-                                        up =
-                                            awaitPointerEvent(PointerEventPass.Main)
-                                    }
-                                } else {
-                                    // Khởi tạo đường vẽ mới
-                                    down.changes.forEach { change ->
-                                        val point = DrawPoint(change.position, change.pressure)
-                                        currentPoints.add(point)
-                                        change.consume()
-                                    }
-
-                                    // 2. Sự kiện di chuyển
-                                    var isDrawing = true
-                                    while (isDrawing) {
-                                        val event = awaitPointerEvent()
-                                        if (event.changes.all { !it.pressed }) {
-                                            isDrawing = false
-                                        } else {
-                                            event.changes.forEach { change ->
-                                                val point =
-                                                    DrawPoint(change.position, change.pressure)
-                                                currentPoints.add(point)
-                                                change.consume()
-                                            }
-                                        }
-                                    }
-
-                                    // 3. onDragEnd
-                                    if (currentPoints.size > 5) {
-                                        when (gameMode) {
-                                            GameMode.TEMPLATE_DRAWING -> {
-                                                val primaryColor = listColorSelect[0]
-                                                val assignedSound = soundResources1.random()
-                                                val newPath = DrawPath(
-                                                    points = currentPoints.toList(),
-                                                    color = primaryColor, // Luôn dùng màu chính
-                                                    baseWidth = baseStrokeWidth,
-                                                    soundResId = assignedSound
-                                                )
-
-                                                mediaPlayerPool.playSound(assignedSound)
-
-                                                scope.launch {
-                                                    paths.add(newPath)
-                                                    val newPathIndex = paths.size - 1
-                                                    replayingPathIndex = newPathIndex
-                                                    shakeAmount.snapTo(10f)
-                                                    shakeAmount.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = tween(durationMillis = 500)
-                                                    )
-                                                    templatePath?.let { templatePoints ->
-                                                        val similarity = calculateSimilarity(
-                                                            newPath.points,
-                                                            templatePoints
-                                                        )
-                                                        if (similarity > 0.95f) {
-                                                            score++
-                                                            hasWon = true
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Correct! Similarity: ${
-                                                                    "%.1f".format(similarity * 100)
-                                                                }%",
-                                                                Toast.LENGTH_LONG
-                                                            ).show()
-                                                            scope.launch {
-                                                                delay(500) // Đợi một chút
-                                                                // Tạo hình mẫu mới và reset
-                                                                templatePath =
-                                                                    createRandomTemplate(500f, 500f)
-                                                                paths.clear()
-                                                                hasWon = false
-                                                            }
-                                                        } else {
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Similarity: ${
-                                                                    "%.1f".format(similarity * 100)
-                                                                }%",
-                                                                Toast.LENGTH_LONG
-                                                            ).show()
-                                                            scope.launch {
-                                                                delay(500)
-                                                                paths.clear()
-                                                                hasWon = false
-                                                            }
-                                                        }
-                                                    }
-                                                    if (replayingPathIndex == newPathIndex) {
-                                                        replayingPathIndex = null
-                                                    }
-                                                }
-                                            }
-
-                                            GameMode.FREE_DRAW -> {
-                                                val primaryColor = listColorSelect[0]
-                                                val secondaryColor = listColorSelect[1]
-
-                                                val detectedShape = detectShape(
-                                                    DrawPath(
-                                                        currentPoints.toList(),
-                                                        primaryColor,
-                                                        baseStrokeWidth
-                                                    )
-                                                )
-
-                                                val centerX =
-                                                    currentPoints.map { it.offset.x }.average()
-                                                        .toFloat()
-                                                val centerY =
-                                                    currentPoints.map { it.offset.y }.average()
-                                                        .toFloat()
-                                                val canvasHeight = size.height
-
-                                                val soundIndex =
-                                                    ((centerY / canvasHeight) * soundResources1.size).toInt()
-                                                        .coerceIn(0, soundResources1.size - 1)
-
-                                                val assignedSound =
-                                                    if (detectedShape == DetectedShape.CIRCLE || detectedShape == DetectedShape.SQUARE) soundResources2[soundIndex] else soundResources1[soundIndex]
-
-                                                // Tạo ra 30 hạt
-                                                (0..30).forEach { i ->
-                                                    val angle = Math.random() * 2 * Math.PI
-                                                    val speed =
-                                                        (Math.random() * 8 + 2).toFloat()
-                                                    val particle = Particle(
-                                                        x = centerX,
-                                                        y = centerY,
-                                                        vx = kotlin.math.cos(angle)
-                                                            .toFloat() * speed,
-                                                        vy = kotlin.math.sin(angle)
-                                                            .toFloat() * speed,
-                                                        color = listOf(
-                                                            primaryColor,
-                                                            secondaryColor,
-                                                            Color.Yellow
-                                                        ).random(),
-                                                        size = (Math.random() * 8 + 5).toFloat(),
-                                                        life = 1f // Vòng đời ban đầu
-                                                    )
-                                                    particles.add(particle)
-                                                }
-
-                                                val shapeColor = when (detectedShape) {
-                                                    DetectedShape.SQUARE, DetectedShape.CIRCLE -> secondaryColor
-                                                    else -> primaryColor
-                                                }
-                                                val newPath =
-                                                    DrawPath(
-                                                        currentPoints.toList(),
-                                                        shapeColor,
-                                                        baseStrokeWidth,
-                                                        detectedShape,
-                                                        soundResId = assignedSound
-                                                    )
-
-                                                mediaPlayerPool.playSound(assignedSound)
-
-                                                scope.launch {
-                                                    paths.add(newPath)
-                                                    val newPathIndex = paths.size - 1
-                                                    replayingPathIndex = newPathIndex
-                                                    shakeAmount.snapTo(10f)
-                                                    shakeAmount.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = tween(durationMillis = 500)
-                                                    )
-                                                    if (replayingPathIndex == newPathIndex) {
-                                                        replayingPathIndex = null
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        currentPoints.clear()
-
-                                    } else {
-                                        currentPoints.clear()
-                                    }
+                                if (clickedPathIndex != -1) {
+                                    // Tách logic xử lý click ra một hàm riêng cho gọn
+                                    handlePathClick(clickedPathIndex)
                                 }
                             }
-                        }
+                        )
                     }
+                    .pointerInput(listColorSelect, gameMode) { // Dùng một pointerInput khác cho việc kéo-thả
+                        detectDragGestures(
+                            onDragStart = { startPosition ->
+                                // --- LOGIC 2: BẮT ĐẦU VẼ MỘT ĐƯỜNG MỚI ---
+                                currentPoints.add(DrawPoint(startPosition, 1f))
+                            },
+                            onDrag = { change, _ ->
+                                // Thêm điểm vào đường vẽ hiện tại
+                                currentPoints.add(DrawPoint(change.position, 1f))
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                // Xử lý khi kết thúc vẽ, tách ra hàm riêng
+                                handleDrawingEnd()
+                                currentPoints.clear() // Luôn dọn dẹp sau khi vẽ xong
+                            }
+                        )
+                    }
+
 
             )
             {
                 canvasWidth = size.width
-                if (gameMode == GameMode.TEMPLATE_DRAWING && !hasWon) {
-                    templatePath?.let { points ->
-                        if (points.size >= 2) {
-                            val path = androidx.compose.ui.graphics.Path().apply {
-                                moveTo(points.first().offset.x, points.first().offset.y)
-                                for (i in 1 until points.size) {
-                                    lineTo(points[i].offset.x, points[i].offset.y)
-                                }
-                            }
-                            drawPath(
-                                path = path,
-                                color = listColorSelect[0],
-                                style = Stroke(width = baseStrokeWidth * 0.8f, cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                }
-
+                canvasHeight = size.height
                 // Vẽ các đường đã lưu
                 paths.forEachIndexed { index, path ->
                     if (index == replayingPathIndex) {
@@ -639,11 +449,11 @@ fun DrawingScreen() {
                         drawPathOnCanvas(path)
                     }
                 }
-
+                // vẽ nét vẽ đang trong quá trình vẽ
                 currentDrawingPath?.let { drawingPath ->
                     drawPathOnCanvas(drawingPath)
                 }
-
+                // nét vẽ cuối cùng trong quá trình undo
                 undoingPath?.let { path ->
                     val progress = undoProgress.value
 
@@ -656,6 +466,7 @@ fun DrawingScreen() {
                         drawPathOnCanvas(partialPath)
                     }
                 }
+                // các hạt hiệu ứng khi vẽ
                 particles.forEach { particle ->
                     // Vẽ hạt với độ trong suốt giảm dần theo vòng đời
                     drawCircle(
@@ -667,8 +478,8 @@ fun DrawingScreen() {
                 }
 
             }
-
-            // UI Bottom Action
+//=========================== UI CONTROL =============================
+            // UI BOTTOM ACTION
             if(!hideViewConfig){
                 Row(
                     modifier = Modifier
@@ -808,142 +619,11 @@ fun DrawingScreen() {
                         Icon(Icons.Filled.CleaningServices, contentDescription = "Clear" , tint = Color.White)
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    IconToggleButton(
-                        checked = gameMode == GameMode.TEMPLATE_DRAWING,
-                        onCheckedChange = { isChecked ->
-                            SoundFxController.play(context, R.raw.select_item)
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            gameMode = if (isChecked) GameMode.TEMPLATE_DRAWING else GameMode.FREE_DRAW
-                            paths.clear()
-                            hasWon = false
-                            isGameActive = false
-                            isGameOver = false
-                            templatePath = if (gameMode == GameMode.TEMPLATE_DRAWING) {
-                                createRandomTemplate(500f, 500f)
-                            } else {
-                                null
-                            }
-                        },
-                        modifier = Modifier
-                            .padding(16.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (gameMode == GameMode.TEMPLATE_DRAWING) {
-                                Icons.Default.BorderColor
-                            } else {
-                                Icons.Default.Brush
-                            },
-                            contentDescription = "Switch Game Mode"
-                        )
-                    }
-                }
-            }
-            if(gameMode == GameMode.TEMPLATE_DRAWING){
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp, start = 80.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                )
-                {
-                    Text(
-                        text = "Time: $timeLeft",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black
-                    )
-                    Spacer(modifier = Modifier.width(32.dp))
-                    Text(
-                        text = "Score: $score",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black
-                    )
-                }
 
-                if (!isGameActive)
-                {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .clickable(enabled = false, onClick = {}),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(300.dp, 150.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White)
-                                .clickable {
-                                    SoundFxController.play(context, R.raw.select_item)
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    isGameActive = true
-                                }
-                            ,
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isGameOver) {
-                                Column(
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ){
-                                    Text(
-                                        text = "Hết giờ!",
-                                        fontSize = 28.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.Black,
-                                        modifier = Modifier
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = "Điểm của bạn: $score",
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.Black,
-                                        modifier = Modifier
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = "Bấm để chơi lại",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.Gray,
-                                        modifier = Modifier
-                                    )
-                                }
-
-                            } else {
-                                Column(
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ){
-                                    Text(
-                                        text = "Bấm để bắt đầu!",
-                                        fontSize = 28.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.Black,
-                                        modifier = Modifier
-                                    )
-                                    Spacer(modifier = Modifier.height(20.dp))
-                                    Text(
-                                        text = "Vẽ theo mẫu để ghi điểm!",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.Gray,
-                                        modifier = Modifier
-                                    )
-                                }
-
-                            }
-                        }
-                    }
                 }
             }
         }
-
-        // UI Top Action
+        // UI TOP ACTION
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -978,112 +658,5 @@ fun DrawingScreen() {
                 Icon(if(hideViewConfig)Icons.Filled.VisibilityOff else Icons.Default.Visibility, contentDescription = "Eyes")
             }
         }
-    }
-
-}
-
-
-private fun midpoint(start: Offset, end: Offset): Offset {
-    return Offset((start.x + end.x) / 2, (start.y + end.y) / 2)
-}
-
-private fun DrawScope.drawPathOnCanvas(path: DrawPath) {
-    if (path.points.size < 2) return
-    val points = path.points
-    var p1 = points[0]
-    var p2 = points[1]
-    val firstStrokeWidth = (p1.pressure + p2.pressure) / 2f * path.baseWidth
-    drawLine(
-        color = path.color,
-        start = p1.offset,
-        end = midpoint(p1.offset, p2.offset),
-        strokeWidth = max(firstStrokeWidth, 1f),
-        cap = StrokeCap.Round
-    )
-    for (i in 1 until points.size - 1) {
-        val mid1 = midpoint(p1.offset, p2.offset)
-        p1 = points[i]
-        p2 = points[i + 1]
-        val mid2 = midpoint(p1.offset, p2.offset)
-        val segmentPath = androidx.compose.ui.graphics.Path().apply {
-            moveTo(mid1.x, mid1.y)
-            quadraticTo(p1.offset.x, p1.offset.y, mid2.x, mid2.y)
-        }
-        val strokeWidth = (p1.pressure + p2.pressure) / 2f * path.baseWidth
-        drawPath(
-            path = segmentPath,
-            color = path.color,
-            style = Stroke(
-                width = max(strokeWidth, 1f),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-        )
-    }
-    val lastMid = midpoint(p1.offset, p2.offset)
-    val lastStrokeWidth = p2.pressure * path.baseWidth
-    drawLine(
-        color = path.color,
-        start = lastMid,
-        end = p2.offset,
-        strokeWidth = max(lastStrokeWidth, 1f),
-        cap = StrokeCap.Round
-    )
-
-
-    if (path.detectedShape == DetectedShape.SQUARE || path.detectedShape == DetectedShape.CIRCLE) {
-        // 1. Tính toán khung chứa và tâm của hình dạng
-
-        val bounds = androidx.compose.ui.geometry.Rect(
-            left = path.points.minOf { it.offset.x },
-            top = path.points.minOf { it.offset.y },
-            right = path.points.maxOf { it.offset.x },
-            bottom = path.points.maxOf { it.offset.y }
-        )
-        val center = bounds.center
-        val size = min(bounds.width, bounds.height)
-
-        // 2. Kích thước và vị trí của các bộ phận trên mặt cười
-
-        val eyeRadius = size * 0.08f
-        val eyeOffsetY = size * 0.15f
-        val eyeOffsetX = size * 0.2f
-
-        val leftEyeCenter = Offset(center.x - eyeOffsetX, center.y - eyeOffsetY)
-        val rightEyeCenter = Offset(center.x + eyeOffsetX, center.y - eyeOffsetY)
-
-        val mouthWidth = size * 0.5f
-        val mouthHeight = size * 0.3f
-        val mouthOffsetY = size * 0.15f
-
-        val mouthRect = androidx.compose.ui.geometry.Rect(
-            left = center.x - mouthWidth / 2,
-            top = center.y + mouthOffsetY - mouthHeight / 2,
-            right = center.x + mouthWidth / 2,
-            bottom = center.y + mouthOffsetY + mouthHeight / 2
-        )
-
-        // Vẽ mắt
-        drawCircle(
-            color = Color.Black,
-            radius = eyeRadius,
-            center = leftEyeCenter
-        )
-        drawCircle(
-            color = Color.Black,
-            radius = eyeRadius,
-            center = rightEyeCenter
-        )
-
-        // Vẽ miệng cười
-        drawArc(
-            color = Color.Black,
-            startAngle = 0f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = mouthRect.topLeft,
-            size = mouthRect.size,
-            style = Stroke(width = max(path.baseWidth / 2, 4f), cap = StrokeCap.Round)
-        )
     }
 }
